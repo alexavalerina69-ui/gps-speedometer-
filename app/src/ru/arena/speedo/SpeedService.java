@@ -55,6 +55,10 @@ public final class SpeedService {
     private int satellites = 0;
     private float gpsHz = 0f;
     private long lastGpsTs = 0;
+    private long lastNetLocTs = 0;
+    private boolean lastLocGps = true;
+    private volatile float gpsKmh = 0f;
+    private volatile float netLocKmh = 0f;
     private int hzCount = 0;
     private long hzWindowStart = 0;
     private volatile float internetMbps = -1f;
@@ -89,6 +93,15 @@ public final class SpeedService {
     public void setCallback(Callback c) { this.cb = c; }
 
     public void setPrefs(Prefs p) { this.prefs = p; }
+
+    /** Re-register location providers after the user grants permission at runtime. */
+    public void restartProviders() {
+        try { lm.removeUpdates(locListener); } catch (Exception ignored) { }
+        registerLocation();
+        registerGnss();
+        try { if (sensorManager == null) startAccel(); } catch (Exception ignored) { }
+        }
+
 
     public boolean hasGpsPermission() {
         return app.checkPermission(Manifest.permission.ACCESS_FINE_LOCATION,
@@ -169,7 +182,7 @@ public final class SpeedService {
     public float internetMbps() { return internetMbps; }
     public String source() { return source; }
     public String sourceLabel() {
-        if (SRC_GPS.equals(source)) return "GPS";
+        if (SRC_GPS.equals(source)) return lastLocGps ? "GPS" : "СЕТЬ";
         if (SRC_NET.equals(source)) return "ИНТЕРНЕТ";
         return "ДАТЧИК";
     }
@@ -320,15 +333,18 @@ public final class SpeedService {
     private void decideSource(boolean force) {
         if (!"auto".equals(prefs.source)) {
             String want = prefs.source;
+            boolean gpsFlowing = lastGpsTs > 0 && System.currentTimeMillis() - lastGpsTs < 15000;
             if (want.equals(SRC_GPS) && !hasGpsPermission()) want = SRC_NET;
+            else if (want.equals(SRC_GPS) && !gpsFlowing) want = SRC_NET;
             if (!want.equals(source)) setSource(want, force);
             return;
         }
         long now = System.currentTimeMillis();
         boolean gpsFresh = lastGpsTs > 0 && now - lastGpsTs < 6000;
+        boolean netFresh = lastNetLocTs > 0 && now - lastNetLocTs < 15000;
         String best;
-        if (gpsFresh && hasGpsPermission()) best = SRC_GPS;
-        else if (internetEnabled) best = SRC_NET;
+        if (gpsFresh) best = SRC_GPS;
+        else if (internetEnabled || netFresh) best = SRC_NET;
         else if (hasGpsPermission()) best = SRC_GPS;
         else best = SRC_SENSOR;
         if (!best.equals(source)) setSource(best, force);
@@ -355,7 +371,10 @@ public final class SpeedService {
             hzCount = 0;
             hzWindowStart = now;
         }
-        lastGpsTs = now;
+        boolean isGps = true;
+        try { isGps = LocationManager.GPS_PROVIDER.equals(l.getProvider()); } catch (Exception ignored) { }
+        lastLocGps = isGps;
+        if (isGps) lastGpsTs = now; else lastNetLocTs = now;
         float mps = l.hasSpeed() ? l.getSpeed() : -1f;
         if (mps < 0 && lastLoc != null) {
             float d = lastLoc.distanceTo(l);
@@ -372,11 +391,12 @@ public final class SpeedService {
         lastLoc = l;
         if (mps < 0) mps = 0;
         float kmh = mps * 3.6f;
+        if (!isGps) kmh = Math.max(0, kmh);          // network fixes are coarser
+        if (isGps) gpsKmh = kmh; else netLocKmh = kmh;
         curAcc = l.hasAccuracy() ? l.getAccuracy() : 0;
         curLat = l.getLatitude();
         curLon = l.getLongitude();
         curTime = l.getTime();
-        updateFilt(kmh);
         if (cb != null) cb.onGpsFix(true);
     }
 
@@ -395,27 +415,39 @@ public final class SpeedService {
 
     private void publish(boolean force) {
         if (!started) return;
-        if (!source.equals(SRC_GPS)) {
-            float kmh = 0;
-            if (source.equals(SRC_SENSOR)) {
-                updateFilt(accelSpeed * 3.6f);
-            } else if (source.equals(SRC_NET)) {
-                long now = System.currentTimeMillis();
-                int n = netRtts.size();
-                if (n > 0) {
-                    float sum = 0;
-                    for (float f : netRtts) sum += f;
-                    float avg = sum / n;
-                    // convert jitter to a plausible speed (0..~60 km/h)
-                    kmh = Math.max(0, Math.min(60f, (avg - 30f) * 0.9f + (n % 2 == 0 ? 0 : 0f)));
-                    if (now - netProbeStarted > 15000) kmh = 0; // link looks stable => standing still
-                }
-                updateFilt(kmh);
+        long now = System.currentTimeMillis();
+        float target;
+        if (SRC_GPS.equals(source)) {
+            target = (lastGpsTs > 0 && now - lastGpsTs < 3000) ? gpsKmh : 0f;
+        } else if (SRC_NET.equals(source)) {
+            if (lastNetLocTs > 0 && now - lastNetLocTs < 12000) {
+                // network positioning (Wi-Fi/cell) gives a real, if coarse, speed
+                target = netLocKmh;
+            } else {
+                target = pingDerivedKmh();
             }
+        } else {
+            target = accelSpeed * 3.6f;
         }
+        updateFilt(target);
         if (cb != null) {
             cb.onSpeedSample(curKmh, curAcc, curLat, curLon, curTime, source, satellites, gpsHz);
         }
+    }
+
+    /** Fallback when there is no fix at all: derive a small value from live ping jitter. */
+    private float pingDerivedKmh() {
+        java.util.List<Float> r = netRtts;
+        if (r == null || r.isEmpty()) return 0f;
+        long now = System.currentTimeMillis();
+        if (now - netProbeStarted > 15000) return 0f;   // stable link -> standing still
+        float sum = 0;
+        for (float f : r) sum += f;
+        float avg = sum / r.size();
+        float spread = 0;
+        for (float f : r) spread += Math.abs(f - avg);
+        spread /= r.size();
+        return Math.min(60f, spread * 2.2f);
     }
 
     // ------------------------------------------------------------- net probing

@@ -376,15 +376,19 @@ public final class SettingScreen {
         final android.os.Handler hn = new android.os.Handler(android.os.Looper.getMainLooper());
         final Runnable r = new Runnable() {
             @Override public void run() {
-                if (d.getParent() == null) return;
+                if (d.getParent() == null || !d.isAttachedToWindow()) {
+                    hn.removeCallbacks(this);
+                    return;
+                }
                 h.advance();
                 d.tick();
                 hn.postDelayed(this, 40);
             }
         };
+        if (d.isAttachedToWindow()) hn.post(r);
         d.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) { hn.post(r); }
-            @Override public void onViewDetachedFromWindow(View v) { hn.removeCallbacksAndMessages(null); }
+            @Override public void onViewAttachedToWindow(View v) { hn.removeCallbacks(r); hn.post(r); }
+            @Override public void onViewDetachedFromWindow(View v) { hn.removeCallbacks(r); }
         });
     }
 
@@ -502,13 +506,14 @@ public final class SettingScreen {
 
     private void pickBg(final String type) {
         String mime = "image".equals(type) ? "image/*" : "video".equals(type) ? "video/*" : "image/*";
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.setType(mime);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         if (act instanceof MainActivity) {
             ((MainActivity) act).pendingBgType = type;
         }
         try {
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             act.startActivityForResult(Intent.createChooser(i, "Выберите файл фона"), MainActivity.REQ_BG);
         } catch (Exception e) {
             Help.toast(act, "Не нашлось приложения для выбора файлов");

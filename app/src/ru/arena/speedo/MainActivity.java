@@ -50,6 +50,7 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
     private String currentSourcePrefix = "";
     private boolean gpsPromptShown;
     public String pendingBgType = "image";
+    private boolean askingBg = false;
     private Runnable anim;
     private float lastAppliedFxAmt = -1f;
     private int lastAppliedAccent = 0;
@@ -173,6 +174,11 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
         if (root == null) return;
         prefs = Prefs.load(this);
         if (svc != null) svc.setPrefs(prefs);
+        if ("net".equals(prefs.source) && !svc.internetEnabled()) {
+            svc.setInternetEnabled(true);
+            prefs.internetOn = true;
+            prefs.save(this);
+        }
         float kmh = svc == null ? 0 : svc.speedKmh();
         th = new Theme(this, prefs, kmh);
         buildBackground();
@@ -216,18 +222,19 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
         bg.setGifView(gifView);
         String t = prefs.bgType;
         if (("image".equals(t) || "gif".equals(t) || "video".equals(t))
-                && (prefs.bgPath == null || prefs.bgPath.length() == 0)) {
+                && (prefs.bgPath == null || prefs.bgPath.length() == 0) && !askingBg) {
             // picked media type but no file yet: ask for one
             main.post(new Runnable() {
                 @Override public void run() {
-                    if (prefs.bgPath == null || prefs.bgPath.length() == 0) {
-                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                        i.setType("image".equals(prefs.bgType) ? "image/*" : "video".equals(prefs.bgType) ? "video/*" : "image/*");
-                        pendingBgType = prefs.bgType;
-                        try {
-                            startActivityForResult(Intent.createChooser(i, "Фон"), REQ_BG);
-                        } catch (Exception ignored) { }
-                    }
+                    if (askingBg || prefs.bgPath != null && prefs.bgPath.length() > 0) return;
+                    askingBg = true;
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.setType("image".equals(prefs.bgType) ? "image/*" : "video".equals(prefs.bgType) ? "video/*" : "image/*");
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    pendingBgType = prefs.bgType;
+                    try {
+                        startActivityForResult(Intent.createChooser(i, "Фон"), REQ_BG);
+                    } catch (Exception e) { askingBg = false; }
                 }
             });
         }
@@ -345,10 +352,43 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
     }
 
     private void maybeGpsPrompt() {
+        boolean hasPerm = true;
+        if (Build.VERSION.SDK_INT >= 23) {
+            hasPerm = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        }
+        if (!hasPerm) {
+            askRuntimeLocationPermission();
+            return;
+        }
         if (!Help.locationEnabled(this)) {
             main.postDelayed(new Runnable() {
                 @Override public void run() { onGpsFix(false); }
             }, 4000);
+        }
+    }
+
+    /** Asks the system dialog directly from the speedometer screen. */
+    private void askRuntimeLocationPermission() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        String[] perms = Build.VERSION.SDK_INT >= 31
+                ? new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                               android.Manifest.permission.ACCESS_COARSE_LOCATION}
+                : new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION};
+        requestPermissions(perms, 71);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == 71 && svc != null) {
+            prefs.save(this);
+            svc.restartProviders();
+            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Help.toast(this, "Без GPS: скорость по интернету и датчикам");
+            }
         }
     }
 
@@ -387,6 +427,7 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_BG && res == RESULT_OK && data != null && data.getData() != null) {
+            askingBg = false;
             Uri u = data.getData();
             try {
                 getContentResolver().takePersistableUriPermission(u,
@@ -397,6 +438,14 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
             prefs.save(this);
             applyPrefs();
             Help.toast(this, "Фон установлен");
+        } else if (req == REQ_BG) {
+            askingBg = false;
+            if (prefs.bgPath == null || prefs.bgPath.length() == 0) {
+                // user cancelled: fall back to the gradient so the UI stays readable
+                prefs.bgType = "gradient";
+                prefs.save(this);
+                applyPrefs();
+            }
         }
     }
 
