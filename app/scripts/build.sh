@@ -51,8 +51,8 @@ echo "== [2/6] link apk"
   --manifest "$APP/AndroidManifest.xml" \
   --min-sdk-version 21 \
   --target-sdk-version 34 \
-  --version-code 1 \
-  --version-name "1.0" \
+  --version-code 2 \
+  --version-name "1.1" \
   --java "$BT/gen" \
   -o "$BT/apk/base.apk" \
   "$BT"/res/*.flat
@@ -60,8 +60,11 @@ echo "== [2/6] link apk"
 
 echo "== [3/6] javac (ECJ, Java 6 bytecode)"
 find "$APP/src" -name "*.java" | sort > "$BT/src-files.txt"
-# ECJ cannot take @argfiles reliably on all builds: feed files via xargs
-xargs -a "$BT/src-files.txt" "$JAVA" -jar "$ECJ_JAR" -source 1.6 -target 1.6 -nowarn \
+# IMPORTANT: sources are UTF-8 (Cyrillic UI strings). Without this the JVM's ASCII
+# locale turns every non-Latin char into '?' inside the dex.
+export LANG="${LANG:-C.UTF-8}" LC_ALL="${LC_ALL:-C.UTF-8}"
+xargs -a "$BT/src-files.txt" "$JAVA" -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+  -jar "$ECJ_JAR" -source 1.6 -target 1.6 -nowarn -encoding UTF-8 \
   -bootclasspath "$ANDROID_JAR" -d "$BT/classes" > "$BT/ecj.log" 2>&1 || true
 grep -E "ERROR in|problems|error" "$BT/ecj.log" | head -40 || true
 if [ ! -f "$BT/classes/ru/arena/speedo/MainActivity.class" ]; then
@@ -76,6 +79,15 @@ echo "== [4/6] dex (dx)"
 "$JAVA" -jar "$ECJ_JAR" -source 1.6 -target 1.6 -nowarn -bootclasspath "$ANDROID_JAR" -d "$BT" "$TOOLS/lib/DxRunner.java" 2>/dev/null || true
 "$JAVA" -cp "$DX_JAR:$BT" DxRunner --dex --output "$BT/dex/classes.dex" "$BT/classes" 2>&1 | tail -5
 [ -f "$BT/dex/classes.dex" ] || { echo "ERROR: dex failed" >&2; exit 1; }
+# sanity check: Cyrillic UI strings must be real UTF-8 inside the dex, not '?'
+python3 - "$BT/dex/classes.dex" <<'PY'
+import sys
+data = open(sys.argv[1], 'rb').read()
+need = "Настройки".encode()
+if need not in data:
+    sys.exit("ERROR: dex lost Cyrillic strings (encoding bug: source was read as ASCII)")
+print("   utf-8 strings ok")
+PY
 
 echo "== [5/6] package"
 cp "$BT/apk/base.apk" "$BT/apk/app-unsigned.apk"

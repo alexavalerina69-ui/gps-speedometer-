@@ -79,7 +79,9 @@ public final class SettingScreen {
         ttl.setTextSize(22);
         ttl.setTextColor(0xFFFFFFFF);
         ttl.setTypeface(Typeface.create("sans-serif-medium", 0));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ttl.setMaxLines(1);
         head.addView(ttl, tlp);
         TextView close = new TextView(act);
         close.setText("✕");
@@ -264,18 +266,15 @@ public final class SettingScreen {
             final Registry.Entry e = list.get(i);
             View card = previewCard(e);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            clp.rightMargin = dp(8);
+            if (i % cols == 0) clp.rightMargin = dp(4);
+            else clp.leftMargin = dp(4);
             clp.bottomMargin = dp(8);
             row.addView(card, clp);
-            if (i % cols == 0) {
-                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(8), 1);
-                row.addView(new Space(act), sp);
-            }
         }
 
         previewHost = new LinearLayout(act);
         s.addView(previewHost);
-        refreshPreview();
+        refreshPreview(false);
     }
 
     private View previewCard(final Registry.Entry e) {
@@ -289,14 +288,12 @@ public final class SettingScreen {
         inner.setPadding(dp(8), dp(8), dp(8), dp(8));
         card.addView(inner);
 
-        Dial d = Registry.create(act, e.id);
-        final PreviewHost host = new PreviewHost(prefs);
-        d.bind(host);
-        d.applyTheme(th);
-        FrameLayout holder = new FrameLayout(act);
-        holder.addView(d, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        inner.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(86)));
+        Thumb thumb = new Thumb(act, e.id);
+        thumb.setTheme(th);
+        android.widget.FrameLayout thumbHolder = new android.widget.FrameLayout(act);
+        thumbHolder.addView(thumb, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        inner.addView(thumbHolder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
         TextView name = new TextView(act);
         name.setText(e.index + ". " + e.title);
         name.setTextSize(11.5f);
@@ -304,8 +301,7 @@ public final class SettingScreen {
         name.setMaxLines(1);
         name.setPadding(dp(4), dp(6), 0, 0);
         inner.addView(name);
-        startDialTicker(d, host);
-        d.setOnClickListener(new View.OnClickListener() {
+        card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { select(e); }
         });
         card.setTag(e.id);
@@ -330,9 +326,8 @@ public final class SettingScreen {
         prefs.dial = e.id;
         prefs.save(act);
         updateCardStyles();
-        refreshPreview();
+        refreshPreview(true);
         if (act instanceof MainActivity) ((MainActivity) act).applyPrefs();
-        Help.toast(act, "Интерфейс: " + e.title);
     }
 
     private void updateCardStyles() {
@@ -349,27 +344,33 @@ public final class SettingScreen {
         }
     }
 
-    private void refreshPreview() {
+    private void refreshPreview(boolean keepScroll) {
         if (previewHost == null) return;
         previewHost.removeAllViews();
         Registry.Entry cur = Registry.entry(prefs.dial);
-        if (previewTitle != null) previewTitle.setText("Выбрано: " + cur.index + ". " + cur.title);
+        if (previewTitle != null) previewTitle.setText("Живое превью: " + cur.index + ". " + cur.title
+                + " — нажмите на превью, чтобы посмотреть ещё раз");
         // full-width live preview of the current interface
         FrameLayout box = new FrameLayout(act);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{prefs.baseColor(), 0xFF10182A});
+        final GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF0B0F16, 0xFF10182A});
         g.setCornerRadius(dp(16));
         box.setBackground(g);
         Dial d = Registry.create(act, prefs.dial);
         PreviewHost host = new PreviewHost(prefs);
         d.bind(host);
         d.applyTheme(th);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190));
-        lp.topMargin = dp(6);
-        lp.bottomMargin = dp(6);
+        d.setClickable(true);
+        d.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { refreshPreview(true); }
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(4);
         box.addView(d, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         previewHost.addView(box, lp);
         startDialTicker(d, host);
+        if (keepScroll) Help.toast(act, "Интерфейс выбран");
     }
 
     private void startDialTicker(final Dial d, final PreviewHost h) {
@@ -690,7 +691,7 @@ public final class SettingScreen {
             @Override public void onStopTrackingTouch(SeekBar s) {
                 prefs.save(act);
                 if (act instanceof MainActivity) ((MainActivity) act).applyPrefs();
-                refreshPreview();
+                refreshPreview(false);
             }
         });
         c.addView(v);

@@ -69,7 +69,8 @@ public final class ColorPickerDialog extends Dialog {
         t.setText("Цвет");
         t.setTextSize(20);
         t.setTextColor(0xFFFFFFFF);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         head.addView(t, tp);
         preview = new View(act);
         GradientDrawable pg = new GradientDrawable();
@@ -98,7 +99,9 @@ public final class ColorPickerDialog extends Dialog {
         hex.setTextColor(0xFFFFFFFF);
         hex.setTextSize(16);
         hex.setSingleLine(true);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        hex.setMinWidth(dp(90));
         mid.addView(hex, hp);
         col.addView(mid);
 

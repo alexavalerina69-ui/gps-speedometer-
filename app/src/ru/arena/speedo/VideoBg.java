@@ -21,6 +21,7 @@ public final class VideoBg extends TextureView implements TextureView.SurfaceTex
     }
 
     public void play(Uri u) {
+        if (player != null && u != null && u.equals(uri) && player.isPlaying()) return;
         this.uri = u;
         if (ready) openPlayer();
     }

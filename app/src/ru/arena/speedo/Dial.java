@@ -168,4 +168,13 @@ public abstract class Dial extends android.view.View {
     protected float cy() { return H / 2f; }
 
     protected float minDim() { return Math.min(W, H); }
+
+    /** Optional content insets so dials can keep clear of the top bar and bottom chips. */
+    protected float insetTop, insetBottom;
+
+    public void setInsets(float top, float bottom) {
+        this.insetTop = top;
+        this.insetBottom = bottom;
+        invalidate();
+    }
 }

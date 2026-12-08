@@ -39,6 +39,7 @@ public final class Prefs {
     public boolean seenBasePermissions = false;
     public boolean internetOn = false;
     public boolean promptGpsEnhance = true;
+    public boolean askedLocationPrompt = false;
 
     public static Prefs load(Context c) {
         SharedPreferences p = c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
@@ -64,6 +65,7 @@ public final class Prefs {
         s.seenBasePermissions = p.getBoolean("seenBasePermissions", s.seenBasePermissions);
         s.internetOn = p.getBoolean("internetOn", s.internetOn);
         s.promptGpsEnhance = p.getBoolean("promptGpsEnhance", s.promptGpsEnhance);
+        s.askedLocationPrompt = p.getBoolean("askedLocationPrompt", s.askedLocationPrompt);
         return s;
     }
 
@@ -90,6 +92,7 @@ public final class Prefs {
             .putBoolean("seenBasePermissions", seenBasePermissions)
             .putBoolean("internetOn", internetOn)
             .putBoolean("promptGpsEnhance", promptGpsEnhance)
+            .putBoolean("askedLocationPrompt", askedLocationPrompt)
             .apply();
     }
 

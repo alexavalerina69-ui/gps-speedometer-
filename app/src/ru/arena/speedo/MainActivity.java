@@ -39,6 +39,8 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
     private Bg bg;
     private ImageView gifView;
     private VideoBg videoView;
+    private View fxVeil;
+    private android.graphics.drawable.GradientDrawable veilDrawable;
     private FrameLayout dialHost;
     private Dial dial;
     private TopBar topBar;
@@ -114,6 +116,12 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
                 ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(gifView, glp);
         bg.setGifView(gifView);
+
+        // speed-tint veil: sits above photo/GIF/video but below all UI
+        fxVeil = new View(this);
+        fxVeil.setBackgroundColor(0x00000000);
+        root.addView(fxVeil, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
         // dial
         dialHost = new FrameLayout(this);
@@ -197,6 +205,10 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
             }
             @Override public boolean isInternet() { return svc.internetEnabled(); }
         });
+        if (!prefs.fxEnabled() && fxVeil != null) {
+            fxVeil.setVisibility(View.GONE);
+            fxVeil.setBackgroundColor(0x00000000);
+        }
         if (svc != null) svc.refreshPrefs();
     }
 
@@ -212,12 +224,20 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
         root.addView(bg, 1);
         root.removeView(gifView);
         root.addView(gifView, 2);
+        root.removeView(fxVeil);
+        fxVeil = new View(this);
+        fxVeil.setBackgroundColor(0x00000000);
+        veilDrawable = null;
+        root.addView(fxVeil, 3);
         root.removeView(dialHost);
-        root.addView(dialHost, 3);
+        root.addView(dialHost, 4);
         root.bringChildToFront(topBar);
         root.bringChildToFront(info);
         root.bringChildToFront(srcSwitch);
         bg.configure(prefs);
+        boolean media = "gif".equals(prefs.bgType) || "video".equals(prefs.bgType);
+        bg.setPaused(media);
+        fxVeil.setBackgroundColor(0x00000000);
         bg.setVideoView(videoView);
         bg.setGifView(gifView);
         String t = prefs.bgType;
@@ -279,8 +299,11 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
         dial = Registry.create(this, want);
         dial.bind(this);
         dial.applyTheme(th);
-        dialHost.addView(dial, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        dlp.topMargin = U.dp(this, 64);
+        dlp.bottomMargin = U.dp(this, 64);
+        dialHost.addView(dial, dlp);
         topBar.setTitle(Registry.entry(want).title, "ARENA SPEEDO · " + Registry.entry(want).index + "/20");
         dial.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -315,6 +338,7 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
             float amt = Fx.amountFor(prefs, kmh);
             if (prefs.fxOnBg()) bg.setSpeedTint(fx, amt);
             else bg.setSpeedTint(fx, 0f);
+            updateVeil(fx, amt);
             boolean accentMoved = Math.abs(amt - lastAppliedFxAmt) > 0.02f
                     || (prefs.fxOnArrow() && Math.abs(fx - lastAppliedAccent) > 0x000804);
             if (accentMoved) {
@@ -328,6 +352,29 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
             }
         }
         info.refresh();
+    }
+
+    /** A plain color/radial overlay: recolors photos, GIFs and videos without killing GPU layers. */
+    private void updateVeil(int color, float amt) {
+        if (fxVeil == null) return;
+        boolean media = "gif".equals(prefs.bgType) || "video".equals(prefs.bgType)
+                || "image".equals(prefs.bgType);
+        if (!prefs.fxOnBg() || !media || amt <= 0.01f) {
+            if (fxVeil.getVisibility() != View.GONE) {
+                fxVeil.setBackgroundColor(0x00000000);
+                fxVeil.setVisibility(View.GONE);
+            }
+            return;
+        }
+        if (veilDrawable == null) {
+            veilDrawable = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                    new int[]{0x00000000, 0x00000000});
+        }
+        int alpha = (int) (150 * amt);
+        veilDrawable.setColors(new int[]{Colors.withAlpha(color, alpha / 3), Colors.withAlpha(color, alpha)});
+        if (fxVeil.getVisibility() != View.VISIBLE) fxVeil.setVisibility(View.VISIBLE);
+        if (fxVeil.getBackground() != veilDrawable) fxVeil.setBackground(veilDrawable);
     }
 
     @Override public void onSourceChanged(String source) {
@@ -360,7 +407,11 @@ public final class MainActivity extends Activity implements SpeedService.Callbac
                     == android.content.pm.PackageManager.PERMISSION_GRANTED;
         }
         if (!hasPerm) {
-            askRuntimeLocationPermission();
+            if (!prefs.askedLocationPrompt) {
+                prefs.askedLocationPrompt = true;
+                prefs.save(this);
+                askRuntimeLocationPermission();
+            }
             return;
         }
         if (!Help.locationEnabled(this)) {

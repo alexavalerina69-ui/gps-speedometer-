@@ -38,6 +38,10 @@ public final class Bg extends View {
     private long lastFrame;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint veil = new Paint();
+    private final RectF rect = new RectF();
+    private android.graphics.RadialGradient glowShader;
+    private float glowKey = -1f;
+    private boolean paused;
     private float tintAmount;
     private int tint;
 
@@ -74,6 +78,13 @@ public final class Bg extends View {
         releaseVisuals();
     }
 
+    /** Stops the internal animation loop when a GIF/video layer covers this view. */
+    public void setPaused(boolean p) {
+        if (paused == p) return;
+        paused = p;
+        invalidate();
+    }
+
     /** Dynamic tint from the current speed (the "прикол"). */
     public void setSpeedTint(int color, float amount) {
         if (Math.abs(amount - tintAmount) < 0.004f && color == tint) return;
@@ -84,14 +95,21 @@ public final class Bg extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (p == null) { canvas.drawColor(0xFF06070B); return; }
+        if (paused) {
+            String tt = p.bgType;
+            if ("image".equals(tt) || "gradient".equals(tt) || "color".equals(tt) || "none".equals(tt)) {
+                canvas.drawColor(Colors.withAlpha(Prefs.parseColor(p.bgColor, 0xFF07090F), 255));
+            } else {
+                canvas.drawColor(0xFF04050A);
+            }
+            return;
+        }
         int w = getWidth(), h = getHeight();
         String t = p.bgType;
         if ("image".equals(t)) {
             drawStill(canvas, w, h, false);
-        } else if ("gif".equals(t)) {
-            canvas.drawColor(0xFF06070B);
-        } else if ("video".equals(t)) {
-            canvas.drawColor(0xFF06070B);
+        } else if ("gif".equals(t) || "video".equals(t)) {
+            canvas.drawColor(0xFF04050A);
         } else if ("color".equals(t) || "none".equals(t)) {
             canvas.drawColor(Colors.withAlpha(Prefs.parseColor(p.bgColor, 0xFF07090F), 255));
         } else {
@@ -119,18 +137,18 @@ public final class Bg extends View {
             veil.setColor(col);
             canvas.drawRect(0, y0, w, y1, veil);
         }
-        // radial glow accents
-        int glowCol = Colors.withAlpha(p.uiColor, (int) (26 + 22 * (0.5f + 0.5f * ang)));
-        paint.setShader(new android.graphics.RadialGradient(
-                w * (0.78f + 0.05f * ang), h * 0.18f, Math.max(w, h) * 0.6f,
-                glowCol, 0x00000000, android.graphics.Shader.TileMode.CLAMP));
+        // radial glow accent (shader rebuilt only when the accent really moves)
+        float key = ang + p.uiColor * 0.0000001f;
+        if (glowShader == null || Math.abs(key - glowKey) > 0.02f) {
+            glowKey = key;
+            glowShader = new android.graphics.RadialGradient(
+                    w * (0.78f + 0.05f * ang), h * 0.18f, Math.max(w, h) * 0.6f,
+                    Colors.withAlpha(p.uiColor, (int) (26 + 22 * (0.5f + 0.5f * ang))), 0x00000000,
+                    android.graphics.Shader.TileMode.CLAMP);
+        }
+        paint.setShader(glowShader);
         canvas.drawRect(0, 0, w, h, paint);
         paint.setShader(null);
-        // speed tint overlay — the whole background "paints" itself as you speed up
-        if (tintAmount > 0.01f) {
-            veil.setColor(Colors.withAlpha(tint, (int) (150 * tintAmount)));
-            canvas.drawRect(0, 0, w, h, veil);
-        }
         invalidate();
     }
 
@@ -149,14 +167,11 @@ public final class Bg extends View {
         float dh = still.getHeight() * scale * zoom;
         float dx = (w - dw) / 2f + (float) Math.sin(kenPhase) * w * 0.012f;
         float dy = (h - dh) / 2f + (float) Math.cos(kenPhase * 0.8) * h * 0.012f;
-        canvas.drawBitmap(still, null, new Rect((int) dx, (int) dy, (int) (dx + dw), (int) (dy + dh)), paint);
+        rect.set(dx, dy, dx + dw, dy + dh);
+        canvas.drawBitmap(still, null, rect, paint);
         // darkening veil for readability
         veil.setColor(0x40000000);
         canvas.drawRect(0, 0, w, h, veil);
-        if (tintAmount > 0.01f) {
-            veil.setColor(Colors.withAlpha(tint, (int) (110 * tintAmount)));
-            canvas.drawRect(0, 0, w, h, veil);
-        }
         invalidate();
     }
 
